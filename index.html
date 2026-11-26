@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>덕유마을 ↔ 인하대 후문 시간표</title>
+<style>
+:root{--bg:#f1f5f7;--card:#fff;--tx:#10202b;--sub:#5b6b76;--line:#d9e2e8;--ok:#0f7b4f;--warn:#a65b00;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0d161c;--card:#16232b;--tx:#e8f0f4;--sub:#93a6b2;--line:#27394380;--ok:#4cc790;--warn:#f0b35a}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--tx);font:16px/1.55 system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;padding:16px;max-width:560px;margin:0 auto}
+h1{font-size:1.25rem;margin:4px 0 2px}
+.sub{color:var(--sub);font-size:.875rem;margin:0 0 14px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:14px}
+button{font:inherit;color:inherit;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 8px;cursor:pointer}
+button[aria-pressed=true]{background:var(--tx);color:var(--bg);border-color:var(--tx)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #3b82f6;outline-offset:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.card h2{font-size:1rem;margin:0 0 8px}
+.big{font-size:1.9rem;font-weight:700;letter-spacing:-.02em;line-height:1.2}
+.row{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.leg{display:flex;align-items:center;gap:8px;margin:6px 0}
+.dot{width:12px;height:12px;border-radius:50%;flex:none}
+.rt{font-size:.9rem;color:var(--sub)}
+.rt b{color:var(--ok)}
+.warn{color:var(--warn);font-size:.875rem}
+.scroll{overflow-x:auto}
+details{margin-top:4px}
+summary{cursor:pointer;color:var(--sub);font-size:.9rem}
+input,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;width:100%;margin:4px 0 8px}
+code{font-size:.8rem;word-break:break-all}
+</style>
+</head>
+<body>
+<h1 id="title">덕유마을 3단지 → 인하대 후문</h1>
+<p class="sub">12-1번 → 1호선 송내~주안 → 511번 · 한국 시간 <span id="clock"></span></p>
+
+<div class="seg" role="group" aria-label="방향">
+  <button id="bFwd" aria-pressed="true">덕유마을 → 인하대</button>
+  <button id="bRev" aria-pressed="false">인하대 → 덕유마을</button>
+</div>
+
+<div class="card" id="next"></div>
+<div class="card" id="legs"></div>
+<div class="card" id="rt"></div>
+
+<details class="card">
+  <summary>설정 · 실시간 연동 · 정류장 ID 찾기</summary>
+  <p class="rt">공공데이터포털의 「국토교통부 TAGO 버스도착정보」 활용신청 후 받은 인증키를 넣으세요. 브라우저에서 바로 호출이 막히면 프록시 주소(예: Cloudflare Worker)를 입력하세요.</p>
+  <label>서비스키<input id="key" type="password" autocomplete="off"></label>
+  <label>프록시 주소(선택)<input id="proxy" placeholder="https://내-워커.workers.dev"></label>
+  <button id="save">저장하고 새로고침</button>
+  <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+  <label>정류장 이름·번호<input id="q" placeholder="이름 또는 정류소 번호 (예: 37617)"></label>
+  <label>지역<select id="city"><option value="31050">부천(31050)</option><option value="23">인천(23)</option></select></label>
+  <button id="find">nodeId 조회</button>
+  <div id="found" class="scroll"></div>
+  <p class="rt">조회된 nodeId를 이 파일 위쪽 <code>CFG</code>의 해당 정류장 <code>node</code>에 붙여 넣으세요. 시간표는 <code>first / last / gap(분) / ride(분)</code> 또는 <code>times</code>(정확한 시각 배열)로 입력합니다.</p>
+</details>
+
+<script>
+/* ===== 여기를 채우세요 =====
+ first/last: 첫차·막차 'HH:MM' (막차가 자정 넘으면 '00:10' 그대로)
+ gap: 배차간격(분) · times: ['05:10','05:25',...] 를 쓰면 first/last/gap 대신 사용
+ ride: 해당 구간 탑승 시간(분) · node: TAGO 정류소 ID(nodeId) · city: 부천 31050 / 인천 23 (조회로 확인) */
+const E=(stop,extra)=>Object.assign({stop,first:'',last:'',gap:0,ride:0,off:0,times:null,nodeNo:'',routeId:''},extra||{});
+const CFG={
+  transfer:5,
+  legs:[
+    {label:'12-1번',type:'bus',route:'12-1',color:'#2e8b57',
+      /* fwd 중흥고교(11177) 05:11~23:48 = 캡처값. rev 송내역.영화의거리(11481)는 중흥고교 하차 시각(05:39~00:15)에서 약 12분 앞당긴 파생값.
+         gap 10 = 평일 6~15분 중간값. ride 12 = 캡처의 정류장별 시각 간격으로 계산 */
+      fwd:E('중흥고교',{city:31050,node:'GGB210000292',first:'05:11',last:'23:48',gap:10,ride:12}),
+      rev:E('송내역.영화의거리',{city:31050,node:'GGB210000472',first:'05:27',last:'00:03',gap:10,ride:12})},
+    {label:'1호선',type:'subway',color:'#0052a4',
+      /* 평일 캡처. fwd 송내역 인천(부개) 방면 05:21~00:15 / rev 주안역 간석(송내) 방면 05:12~23:54(캡처에서 보이는 마지막 열차).
+         gap 7 = 출근시간대 3~5분, 낮 8~10분 사이 추정. ride 15 추정 */
+      fwd:E('송내역',{first:'05:21',last:'00:15',gap:7,ride:15}), rev:E('주안역',{first:'05:12',last:'23:54',gap:7,ride:15})},
+    {label:'511번',type:'bus',route:'511',color:'#0b7285',
+      /* 운행정보 캡처: 주안역환승정류장 05:45~23:45, 배차 평일·토·공휴일 3~5분(토요일 실제 도착은 약 7분).
+         rev 인하대후문(37165) 05:27~23:26, 37617(주안역환승정류장) 도착 05:41 → ride 14. fwd ride 14는 같은 구간 대칭 추정 */
+      fwd:E('주안역환승정류장',{city:23,node:'',nodeNo:'37617',routeId:'ICB165000073',first:'05:45',last:'23:45',gap:5,ride:14}), rev:E('인하대후문',{city:23,node:'',nodeNo:'37165',first:'05:27',last:'23:26',gap:5,ride:14})}
+  ]};
+/* ===== 이하 로직 ===== */
+const $=id=>document.getElementById(id);
+const store={get(k){try{return localStorage.getItem(k)||''}catch(e){return ''}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let dir='fwd';
+const hm=m=>{const d=m>=1440,x=((m%1440)+1440)%1440;return (d?'익일 ':'')+String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0')};
+const toMin=s=>{if(!s)return null;const[a,b]=s.split(':').map(Number);return a*60+b};
+function nowMin(){const p=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date());const g=t=>+p.find(x=>x.type===t).value;return (g('hour')%24)*60+g('minute')}
+function deps(s){
+  if(s.times&&s.times.length){let prev=-1,off=0;return s.times.map(t=>{let m=toMin(t);if(m<prev)off=1440;prev=m;return m+off})}
+  let f=toMin(s.first);let l=toMin(s.last);if(f==null||l==null||!s.gap)return null;
+  if(l<f)l+=1440;f+=s.off||0;l+=s.off||0;const o=[];for(let t=f;t<=l;t+=s.gap)o.push(t);if(o[o.length-1]!==l)o.push(l);return o;
+}
+const legsNow=()=>dir==='fwd'?CFG.legs:[...CFG.legs].reverse();
+function sim(list,d0){
+  const steps=[{leg:list[0],dep:d0}];let arr=d0+list[0].s.ride;
+  for(let i=1;i<list.length;i++){
+    const ready=arr+CFG.transfer;const d=list[i].dep.find(t=>t>=ready);
+    if(d==null)return null;steps.push({leg:list[i],dep:d});arr=d+list[i].s.ride;
+  }
+  return{steps,arr};
+}
+function render(){
+  const list=legsNow().map(l=>({l,s:l[dir],dep:deps(l[dir])}));
+  list.forEach(x=>{x.leg=x.l;});
+  const last=dir==='fwd'?'인하대 후문':'덕유마을 방면(중흥고)';
+  $('title').textContent=dir==='fwd'?'덕유마을 3단지 → 인하대 후문':'인하대 후문 → 덕유마을 3단지';
+  $('bFwd').setAttribute('aria-pressed',dir==='fwd');$('bRev').setAttribute('aria-pressed',dir==='rev');
+  const miss=list.filter(x=>!x.dep||!x.s.ride);
+  const lc=$('legs');
+  lc.innerHTML='<h2>구간별 첫차·막차</h2>'+list.map(x=>{
+    const d=x.dep;const t=d?`첫차 ${hm(d[0])} · 막차 ${hm(d[d.length-1])}`:'<span class="warn">시간표 입력 필요</span>';
+    return `<div class="leg"><span class="dot" style="background:${x.l.color}"></span><div><b>${x.l.label}</b> ${x.s.stop} 출발<br><span class="rt">${t}</span></div></div>`}).join('');
+  const nx=$('next');
+  if(miss.length){nx.innerHTML='<h2>다음 경로</h2><p class="warn">'+miss.map(x=>x.l.label).join(', ')+' 시간표(first/last/gap/ride)를 CFG에 입력하면 환승 경로가 계산됩니다.</p>';return}
+  const now=nowMin();const all=[];
+  for(const d0 of list[0].dep){const r=sim(list,d0);if(r)all.push(r)}
+  const upcoming=all.filter(r=>r.steps[0].dep>=now).slice(0,3);
+  const fmt=r=>`${hm(r.steps[0].dep)} 출발 → ${hm(r.arr)} 도착 <span class="rt">(${r.arr-r.steps[0].dep}분)</span>`;
+  nx.innerHTML='<h2>지금 출발하면</h2>'+(upcoming.length?`<div class="big">${fmt(upcoming[0])}</div>`+upcoming.slice(1).map(r=>`<div class="row"><span>${fmt(r)}</span></div>`).join(''):'<p class="warn">오늘 남은 환승 경로가 없습니다.</p>')
+   +(all.length?`<div class="row"><span>전체 첫차 경로</span><span>${fmt(all[0])}</span></div><div class="row"><span>전체 막차 경로</span><span>${fmt(all[all.length-1])}</span></div>`:'<p class="warn">연결되는 경로가 없습니다. 환승시간·시간표를 확인하세요.</p>')
+   +`<p class="rt">${last} 기준 · 환승 여유 ${CFG.transfer}분 · 시간표 기반 예상</p>`;
+}
+async function tago(path,q,px,key){
+  let k=key;try{k=decodeURIComponent(key)}catch(e){}
+  const u=`${px||'https://apis.data.go.kr'}/1613000/${path}?serviceKey=${encodeURIComponent(k)}&${q}&_type=json`;
+  const t=await (await fetch(u)).text();let j;
+  try{j=JSON.parse(t)}catch(e){throw new Error('응답 오류: '+t.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,90))}
+  const h=j&&j.response&&j.response.header;
+  if(h&&h.resultCode&&h.resultCode!=='00'&&h.resultCode!=='0')throw new Error((h.resultMsg||'오류')+' ('+h.resultCode+')');
+  return [].concat((j&&j.response&&j.response.body&&j.response.body.items&&j.response.body.items.item)||[]);
+}
+async function nodeOf(s,px,key){
+  if(s.node)return s.node;if(!s.nodeNo)return '';
+  const ck='node:'+s.city+':'+s.nodeNo;const c=store.get(ck);if(c)return c;
+  const it=await tago('BusSttnInfoInqireService/getSttnNoList',`cityCode=${s.city}&nodeNo=${s.nodeNo}&numOfRows=10&pageNo=1`,px,key);
+  const id=it[0]&&it[0].nodeid;if(id)store.set(ck,id);else throw new Error('정류소 번호 '+s.nodeNo+'의 nodeId를 찾지 못했습니다');return id;
+}
+async function arrivals(){
+  const key=store.get('tago_key'),px=store.get('tago_proxy'),box=$('rt');
+  const buses=legsNow().filter(l=>l.type==='bus'&&(l[dir].node||l[dir].nodeNo));
+  if(!key||!buses.length){box.innerHTML='<h2>실시간 도착</h2><p class="rt">설정에서 서비스키를 넣으면 이곳에 표시됩니다.</p>';return}
+  let h='<h2>실시간 도착</h2>';
+  for(const l of buses){const s=l[dir];
+    try{
+      const node=await nodeOf(s,px,key);
+      let it=[];
+      if(s.routeId)try{it=await tago('ArvlInfoInqireService/getSttnAcctoSpcifyRouteBusArvlPrearngeInfoList',`cityCode=${s.city}&nodeId=${node}&routeId=${s.routeId}`,px,key)}catch(e){it=[]}
+      if(!it.length)it=await tago('ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList',`cityCode=${s.city}&nodeId=${node}&numOfRows=50&pageNo=1`,px,key);
+      const m=it.filter(a=>String(a.routeno)===l.route).sort((a,b)=>a.arrtime-b.arrtime);
+      h+=`<div class="leg"><span class="dot" style="background:${l.color}"></span><div><b>${l.label}</b> ${s.stop}<br>`+(m.length?m.slice(0,2).map(a=>`<span class="rt"><b>${Math.max(1,Math.round(a.arrtime/60))}분</b> 후 · ${a.arrprevstationcnt}정거장 전</span>`).join('<br>'):'<span class="rt">도착 예정 정보 없음</span>')+'</div></div>';
+    }catch(e){h+=`<p class="warn">${l.label}: ${e.message||'불러오지 못했습니다'}</p>`}
+  }
+  box.innerHTML=h;
+}
+async function find(){
+  const key=store.get('tago_key'),px=store.get('tago_proxy'),out=$('found');
+  if(!key){out.textContent='서비스키를 먼저 저장하세요.';return}
+  const q=$('q').value.trim();
+  try{
+    const it=await tago('BusSttnInfoInqireService/getSttnNoList',`cityCode=${$('city').value}&${/^\d+$/.test(q)?'nodeNo':'nodeNm'}=${encodeURIComponent(q)}&numOfRows=20&pageNo=1`,px,key);
+    out.innerHTML=it.length?it.map(a=>`<div class="row"><span>${a.nodenm} (${a.nodeno||'-'})</span><code>${a.nodeid}</code></div>`).join(''):'<p class="rt">결과가 없습니다. 지역 코드와 이름·번호를 확인하세요.</p>';
+  }catch(e){out.innerHTML='<p class="warn">조회 실패: '+(e.message||'')+'</p>'}
+}
+$('bFwd').onclick=()=>{dir='fwd';render();arrivals()};
+$('bRev').onclick=()=>{dir='rev';render();arrivals()};
+$('key').value=store.get('tago_key');$('proxy').value=store.get('tago_proxy');
+$('save').onclick=()=>{store.set('tago_key',$('key').value.trim());store.set('tago_proxy',$('proxy').value.trim().replace(/\/$/,''));location.reload()};
+$('find').onclick=find;
+const tick=()=>{$('clock').textContent=hm(nowMin())};
+tick();render();arrivals();
+setInterval(()=>{tick();render()},30000);setInterval(arrivals,30000);
+</script>
+</body>
+</html>
